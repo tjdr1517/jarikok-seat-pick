@@ -1,0 +1,22 @@
+{
+  "name": "jarikok-seat-pick",
+  "version": "1.0.0",
+  "description": "실시간 선착순 자리뽑기 웹 서비스 (자리콕)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test:concurrency": "node test-concurrency.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "keywords": [
+    "seat-picker",
+    "first-come-first-served",
+    "realtime",
+    "sse",
+    "korean"
+  ],
+  "license": "MIT"
+}

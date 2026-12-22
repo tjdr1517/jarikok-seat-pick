@@ -1,0 +1,6 @@
+data
+node_modules
+.git
+.env
+*.log
+test-concurrency.js
