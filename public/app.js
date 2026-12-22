@@ -1038,6 +1038,11 @@
     const hasToken = Boolean(getAdminToken());
     $('admin-auth-section').classList.toggle('hidden', hasToken);
     $('admin-controls-section').classList.toggle('hidden', !hasToken);
+    const errEl = $('admin-auth-error');
+    if (errEl) {
+      errEl.textContent = '';
+      errEl.classList.add('hidden');
+    }
     if (hasToken) syncAdminModalFields(state.currentRoom);
     openModal('admin-modal');
   }
@@ -1065,6 +1070,11 @@
     const room = state.currentRoom;
     if (!room) return;
     const pin = $('admin-pin-input').value.trim();
+    const errEl = $('admin-auth-error');
+    if (errEl) {
+      errEl.textContent = '';
+      errEl.classList.add('hidden');
+    }
     try {
       const data = await apiFetch(`/api/rooms/${encodeURIComponent(room.code)}/admin-auth`, {
         method: 'POST',
@@ -1080,7 +1090,12 @@
       syncAdminModalFields(room);
       showToast('관리자 모드가 활성화되었습니다.', 'success');
     } catch (err) {
-      showToast(err.message || '비밀번호가 일치하지 않습니다.', 'error');
+      const msg = err.message || '비밀번호가 일치하지 않습니다.';
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.classList.remove('hidden');
+      }
+      showToast(msg, 'error');
     }
   }
 

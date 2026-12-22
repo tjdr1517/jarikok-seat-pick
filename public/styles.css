@@ -1346,13 +1346,13 @@ button, input, select {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 18px 22px;
+  padding: 15px 22px;
   border-bottom: 1px solid var(--border-subtle);
 }
 
 .modal-head h2 {
   margin: 0;
-  font-size: 1.15rem;
+  font-size: 1.12rem;
   font-weight: 800;
   letter-spacing: -0.02em;
 }
@@ -1373,10 +1373,21 @@ button, input, select {
 }
 
 .modal-body {
-  padding: 20px 22px 22px;
+  padding: 16px 22px 18px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
+}
+
+.form-error {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--danger);
+  background: var(--danger-soft);
+  border: 1px solid #EBC3BC;
+  border-radius: var(--radius-sm);
+  padding: 8px 11px;
 }
 
 .modal-hint {
