@@ -40,8 +40,8 @@ node test-upstash.js
    - https://upstash.com 가입 → **Create Database** (Free, 지역: Tokyo/Singapore 추천)
    - 생성된 DB의 `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` 복사
 2. **Render Free Web Service**
-   - 이 저장소를 GitHub에 푸시
-   - Render 대시보드 → **New → Blueprint** → 저장소 선택 (`render.yaml` 자동 인식)
+   - [Render 1-Click Blueprint 배포 바로가기](https://render.com/deploy?repo=https://github.com/tjdr1517/jarikok-seat-pick) 클릭
+   - 또는 Render 대시보드 → **New → Blueprint** → `tjdr1517/jarikok-seat-pick` 저장소 선택 (`render.yaml` 자동 인식)
    - 환경변수에 `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` 입력 후 **Apply**
    - 배포 완료 후 `/health` 응답에서 `"storage": "upstash-redis"` 확인!
 
