@@ -9,6 +9,7 @@
 - **서버 기준 시각 카운트다운**: 참여자 기기 시계가 달라도 `/api/time` 왕복 지연(RTT)을 보정해 모든 참여자가 동일한 시각에 오픈을 맞이합니다.
 - **자유로운 좌석/통로 배치**: 템플릿(`세미나홀`, `강의실`, `오피스 섬`, `소규모`)과 행·열 조절, 통로/빈 공간 클릭 편집을 지원합니다.
 - **실시간 현황판 & 기록**: 남은 좌석 수, 진행률, 실시간 선점 로그(밀리초 포함), 이름·좌석 검색 가능한 명단 제공.
+- **영구 클라우드 DB 연동 (선택·무료)**: `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` 환경변수만 넣으면 무료 **Upstash Redis**(카드 불필요, 월 50만 건 무료, 250MB)에 자동 저장되어 무료 서버가 슬립·재시작되어도 데이터가 유지됩니다. 미설정 시 로컬 `data/rooms.json`으로 자동 동작합니다.
 - **관리자 콘솔**: 비밀번호/토큰 인증 후 즉시 오픈, 10초/1분 카운트다운, 일시 잠금, 특정 일시 예약, 익명 모드, 자리 변경 허용 토글, 좌석 편집 모드, 전체 초기화, **CSV 다운로드(UTF-8 BOM, 엑셀 한글 호환)**.
 - **샘플 방 기본 제공**:
   - `DEMO01` (2026 신년 워크숍 자리뽑기, 관리자 PIN: `1234`)
@@ -27,28 +28,36 @@ npm start
 npm run test:concurrency
 ```
 
-## 배포 방법
+Upstash Redis 영구 저장·복구 테스트:
 
-이 프로젝트는 영구 저장(`data/rooms.json`)과 실시간 SSE 통신을 위해 Node.js 서버가 실행되는 환경에 배포해야 합니다.
+```bash
+node test-upstash.js
+```
 
-### 1. Render (추천, 무료 플랜 지원)
-포함된 `render.yaml` Blueprint로 GitHub 연결 후 즉시 배포됩니다.
-1. 이 폴더를 GitHub 저장소에 push
-2. Render 대시보드 → **New → Blueprint** → 저장소 선택
-3. `jarikok-seat-pick` 자동 감지 → **Apply**
+## 무료 배포 + 클라우드 DB 연동 방법 (Render + Upstash Redis)
 
-### 2. Fly.io (도쿄 리전, 영구 볼륨 포함)
+1. **Upstash Redis (무료, 카드 불필요)**
+   - https://upstash.com 가입 → **Create Database** (Free, 지역: Tokyo/Singapore 추천)
+   - 생성된 DB의 `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` 복사
+2. **Render Free Web Service**
+   - 이 저장소를 GitHub에 푸시
+   - Render 대시보드 → **New → Blueprint** → 저장소 선택 (`render.yaml` 자동 인식)
+   - 환경변수에 `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` 입력 후 **Apply**
+   - 배포 완료 후 `/health` 응답에서 `"storage": "upstash-redis"` 확인!
+
+## 기타 배포 옵션
+
+### Fly.io (도쿄 리전, 영구 볼륨 포함)
 ```bash
 fly launch --copy-config
 fly volumes create jarikok_data --region nrt --size 1
 fly deploy
 ```
 
-### 3. Railway
-1. GitHub 저장소 연결
-2. 포함된 `railway.json` + `Dockerfile`이 자동 감지되어 빌드 및 배포됩니다.
+### Railway
+GitHub 저장소를 연결하면 포함된 `railway.json` + `Dockerfile`이 자동 감지되어 빌드 및 배포됩니다.
 
-### 4. Docker 단독 실행
+### Docker 단독 실행
 ```bash
 docker build -t jarikok .
 docker run -d -p 3000:3000 -v jarikok_data:/data --name jarikok jarikok

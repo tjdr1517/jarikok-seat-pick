@@ -9,6 +9,11 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const DATA_FILE = path.join(DATA_DIR, 'rooms.json');
+const UPSTASH_URL = (process.env.UPSTASH_REDIS_REST_URL || '').trim().replace(/\/+$/, '');
+const UPSTASH_TOKEN = (process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+const REDIS_KEY = (process.env.REDIS_KEY || 'jarikok:rooms:v1').trim();
+const USE_UPSTASH = Boolean(UPSTASH_URL && UPSTASH_TOKEN);
+const STORAGE_MODE = USE_UPSTASH ? 'upstash-redis' : 'local-file';
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MAX_BODY_BYTES = 100 * 1024;
 const MAX_ROWS = 12;
@@ -35,6 +40,8 @@ const rooms = new Map();
 const roomClients = new Map();
 
 let persistTimer = null;
+let remotePersistInFlight = null;
+let remotePersistPending = false;
 let isShuttingDown = false;
 
 // --- Helpers ---
@@ -116,30 +123,91 @@ function csvCell(value) {
   return str;
 }
 
-// --- Persistence ---
+// --- Persistence (Local JSON + Optional Upstash Redis REST) ---
+
+async function upstashCommand(args) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(UPSTASH_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${UPSTASH_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(args),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`Upstash HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    if (data && data.error) throw new Error(data.error);
+    return data ? data.result : null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function serializeAllRooms() {
+  return JSON.stringify(
+    { version: 1, savedAt: Date.now(), rooms: Array.from(rooms.values()) },
+    null,
+    0
+  );
+}
+
+function persistLocalFile(serialized) {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmpFile = `${DATA_FILE}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmpFile, serialized, 'utf8');
+    fs.renameSync(tmpFile, DATA_FILE);
+  } catch (err) {
+    console.error('[persist:local] Failed to save rooms:', err.message);
+  }
+}
 
 function schedulePersist() {
   if (persistTimer) return;
   persistTimer = setTimeout(() => {
     persistTimer = null;
-    persistNow();
+    persistNow().catch((err) => {
+      console.error('[persist] Unexpected error:', err.message);
+    });
   }, 150);
 }
 
-function persistNow() {
-  try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    const serialized = JSON.stringify(
-      { version: 1, savedAt: Date.now(), rooms: Array.from(rooms.values()) },
-      null,
-      0
-    );
-    const tmpFile = `${DATA_FILE}.${process.pid}.${Date.now()}.tmp`;
-    fs.writeFileSync(tmpFile, serialized, 'utf8');
-    fs.renameSync(tmpFile, DATA_FILE);
-  } catch (err) {
-    console.error('[persist] Failed to save rooms:', err.message);
+async function persistNow() {
+  const serialized = serializeAllRooms();
+  persistLocalFile(serialized);
+
+  if (!USE_UPSTASH) return;
+
+  if (remotePersistInFlight) {
+    remotePersistPending = true;
+    await remotePersistInFlight;
+    return;
   }
+
+  remotePersistInFlight = (async () => {
+    try {
+      let payload = serialized;
+      do {
+        remotePersistPending = false;
+        await upstashCommand(['SET', REDIS_KEY, payload]);
+        if (remotePersistPending) {
+          payload = serializeAllRooms();
+        }
+      } while (remotePersistPending);
+    } catch (err) {
+      console.error('[persist:upstash] Failed to save rooms:', err.message);
+    } finally {
+      remotePersistInFlight = null;
+    }
+  })();
+
+  await remotePersistInFlight;
 }
 
 function createRoomObject({
@@ -303,31 +371,55 @@ function seedDemoRooms() {
   rooms.set(demo2.code, demo2);
 }
 
-function loadRooms() {
-  if (!fs.existsSync(DATA_FILE)) {
-    seedDemoRooms();
-    persistNow();
-    return;
-  }
-  try {
-    const raw = fs.readFileSync(DATA_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    if (parsed && Array.isArray(parsed.rooms)) {
-      for (const room of parsed.rooms) {
-        if (room && room.code && room.seats) {
-          rooms.set(room.code, room);
-        }
+function hydrateRoomsFromJson(raw) {
+  if (!raw || typeof raw !== 'string') return 0;
+  const parsed = JSON.parse(raw);
+  let loaded = 0;
+  if (parsed && Array.isArray(parsed.rooms)) {
+    for (const room of parsed.rooms) {
+      if (room && room.code && room.seats) {
+        rooms.set(room.code, room);
+        loaded += 1;
       }
     }
-    if (rooms.size === 0) {
-      seedDemoRooms();
-      persistNow();
-    }
-  } catch (err) {
-    console.error('[load] Failed to parse rooms.json, reseeding:', err.message);
-    seedDemoRooms();
-    persistNow();
   }
+  return loaded;
+}
+
+async function loadRooms() {
+  if (USE_UPSTASH) {
+    try {
+      const raw = await upstashCommand(['GET', REDIS_KEY]);
+      if (raw) {
+        const count = hydrateRoomsFromJson(raw);
+        if (count > 0) {
+          persistLocalFile(raw);
+          console.log(`[load:upstash] Loaded ${count} room(s) from Upstash Redis`);
+          return;
+        }
+      }
+    } catch (err) {
+      console.error('[load:upstash] Failed to load from Redis, falling back:', err.message);
+    }
+  }
+
+  if (fs.existsSync(DATA_FILE)) {
+    try {
+      const raw = fs.readFileSync(DATA_FILE, 'utf8');
+      const count = hydrateRoomsFromJson(raw);
+      if (count > 0) {
+        console.log(`[load:local] Loaded ${count} room(s) from ${DATA_FILE}`);
+        if (USE_UPSTASH) await persistNow();
+        return;
+      }
+    } catch (err) {
+      console.error('[load:local] Failed to parse rooms.json, reseeding:', err.message);
+    }
+  }
+
+  seedDemoRooms();
+  await persistNow();
+  console.log(`[load] Seeded ${rooms.size} demo room(s) (storage=${STORAGE_MODE})`);
 }
 
 // --- Projections & Stats ---
@@ -590,7 +682,12 @@ async function handleApi(req, res, urlObj) {
 
   // Healthcheck
   if (pathname === '/api/health' || pathname === '/health') {
-    return sendJson(res, 200, { ok: true, rooms: rooms.size, serverTime: Date.now() });
+    return sendJson(res, 200, {
+      ok: true,
+      rooms: rooms.size,
+      storage: STORAGE_MODE,
+      serverTime: Date.now(),
+    });
   }
 
   // Server clock sync
@@ -1128,8 +1225,6 @@ async function handleApi(req, res, urlObj) {
 
 // --- Server Setup ---
 
-loadRooms();
-
 const server = http.createServer(async (req, res) => {
   try {
     const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
@@ -1146,11 +1241,19 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, HOST, () => {
-  console.log(`자리콕 (JariKok) server listening on http://${HOST}:${PORT}`);
+async function start() {
+  await loadRooms();
+  server.listen(PORT, HOST, () => {
+    console.log(`자리콕 (JariKok) server listening on http://${HOST}:${PORT} (storage=${STORAGE_MODE})`);
+  });
+}
+
+start().catch((err) => {
+  console.error('[boot] Fatal startup error:', err);
+  process.exit(1);
 });
 
-function shutdown(signal) {
+async function shutdown(signal) {
   if (isShuttingDown) return;
   isShuttingDown = true;
   console.log(`\nReceived ${signal}, saving state and shutting down...`);
@@ -1158,7 +1261,7 @@ function shutdown(signal) {
     clearTimeout(persistTimer);
     persistTimer = null;
   }
-  persistNow();
+  await persistNow();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 2500).unref();
 }
